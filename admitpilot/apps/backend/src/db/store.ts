@@ -1253,6 +1253,8 @@ export class InMemoryStore {
             now,
           ]
         );
+      } else {
+        await client.query('DELETE FROM public.candidate_passports WHERE candidate_id = $1', [candId]);
       }
 
       // Replace education, language tests, employment snapshots

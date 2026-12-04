@@ -126,7 +126,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(cand),
     });
-    if (!res.ok) throw new Error('Failed to update candidate');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to update candidate');
+    }
     return res.json();
   },
 

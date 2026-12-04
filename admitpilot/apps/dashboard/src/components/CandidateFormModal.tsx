@@ -1,15 +1,33 @@
-import React, { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, AlertCircle } from 'lucide-react';
 import { CandidateProfile, CountryTeam, UserProfile } from 'admitpilot-shared';
 
 interface CandidateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (candidate: Partial<CandidateProfile> & { managedStudentEmailPassword?: string }) => void;
+  onSave: (
+    candidate: Partial<CandidateProfile> & { managedStudentEmailPassword?: string }
+  ) => Promise<void> | void;
   initialData?: CandidateProfile | null;
   members?: UserProfile[];
   countryTeams?: CountryTeam[];
   operatingCountries?: string[];
+}
+
+function toIsoDateInput(raw?: string | null, fallback = ''): string {
+  if (!raw || !raw.trim()) return fallback;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})T/);
+  if (isoPrefix) return isoPrefix[1];
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    if (y >= 1920 && y <= 2100) return `${y}-${m}-${d}`;
+  }
+  return fallback;
 }
 
 const DEFAULT_DESTINATIONS = [
@@ -64,8 +82,20 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
   const [assignedConsultantId, setAssignedConsultantId] = useState<string>('');
   const [preferredIntake, setPreferredIntake] = useState('September 2027');
 
+  // Advisory & financial notes
+  const [financialSupport, setFinancialSupport] = useState('');
+  const [emergencyContacts, setEmergencyContacts] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // Submission state
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
+    setFormError(null);
+    setSaving(false);
     setLegalGivenName(initialData?.personal.legalGivenName || '');
     setMiddleName(initialData?.personal.middleName || '');
     setFamilyName(initialData?.personal.familyName || '');
@@ -74,7 +104,7 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
     setManagedStudentEmailPassword('');
     setPhone(initialData?.contact.phone || '');
     setNationality(initialData?.personal.nationality || 'Pakistani');
-    setDateOfBirth(initialData?.personal.dateOfBirth || '2000-01-01');
+    setDateOfBirth(toIsoDateInput(initialData?.personal.dateOfBirth, '2000-01-01'));
     setGender(initialData?.personal.gender || 'Male');
     setMaritalStatus(initialData?.personal.maritalStatus || 'Single');
     setAddress(initialData?.contact.currentAddress || '');
@@ -84,7 +114,7 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
     setCountry(initialData?.contact.country || 'Pakistan');
 
     setPassportNumber(initialData?.passport?.passportNumber || '');
-    setPassportExpiry(initialData?.passport?.expiryDate || '2032-01-01');
+    setPassportExpiry(toIsoDateInput(initialData?.passport?.expiryDate, '2032-01-01'));
     setDegreeTitle(initialData?.education?.[0]?.degreeTitle || '');
     setInstitution(initialData?.education?.[0]?.institution || '');
     setGpa(initialData?.education?.[0]?.gpa || '');
@@ -98,7 +128,10 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
     setCountryTeamId(initialData?.countryTeamId || '');
     setAssignedConsultantId(initialData?.assignedConsultantId || '');
     setPreferredIntake(initialData?.additional?.preferredIntakes?.[0] || 'September 2027');
-  }, [isOpen, initialData]);
+    setFinancialSupport(initialData?.additional?.financialSupport || '');
+    setEmergencyContacts(initialData?.additional?.emergencyContacts || '');
+    setNotes(initialData?.additional?.notes || '');
+  }, [isOpen, initialData?.id]);
 
   if (!isOpen) return null;
 
@@ -126,8 +159,24 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    if (!legalGivenName.trim() || !familyName.trim()) {
+      setFormError('Legal given name and family surname are required.');
+      formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setFormError('Please enter a valid personal email address (or leave it blank).');
+      formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const existingEdu0 = initialData?.education?.[0];
+    const existingEng0 = initialData?.englishTests?.[0];
+
     const payload: Partial<CandidateProfile> & { managedStudentEmailPassword?: string } = {
       ...(initialData?.id ? { id: initialData.id } : {}),
       status: initialData?.status || 'active',
@@ -136,73 +185,74 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
       assignedConsultantId: assignedConsultantId || undefined,
       managedStudentEmailPassword: managedStudentEmailPassword.trim() || undefined,
       personal: {
+        ...(initialData?.personal || {}),
         legalGivenName: legalGivenName.trim(),
         middleName: middleName.trim(),
         familyName: familyName.trim(),
-        preferredName: `${legalGivenName} ${familyName}`.trim(),
-        dateOfBirth,
+        preferredName: `${legalGivenName.trim()} ${familyName.trim()}`.trim(),
+        dateOfBirth: toIsoDateInput(dateOfBirth, initialData?.personal.dateOfBirth || '2000-01-01'),
         gender,
         maritalStatus,
-        nationality: nationality.trim(),
-        countryOfBirth: initialData?.personal.countryOfBirth || country,
-        cityOfBirth: initialData?.personal.cityOfBirth || city,
+        nationality: nationality.trim() || initialData?.personal.nationality || 'Unspecified',
+        countryOfBirth: initialData?.personal.countryOfBirth || country.trim(),
+        cityOfBirth: initialData?.personal.cityOfBirth || city.trim(),
       },
       contact: {
+        ...(initialData?.contact || {}),
         email: email.trim(),
         managedStudentEmail: managedStudentEmail.trim() || undefined,
         phone: phone.trim(),
-        currentAddress: address.trim() || 'Current Address',
-        city: city.trim() || 'City',
-        state: state.trim() || 'Province',
-        postalCode: postalCode.trim() || '00000',
+        currentAddress: address.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        postalCode: postalCode.trim(),
         country: country.trim(),
       },
       passport: passportNumber.trim()
         ? {
+            ...(initialData?.passport || {}),
             passportNumber: passportNumber.trim().toUpperCase(),
-            fullName: [legalGivenName, middleName, familyName]
+            fullName: [legalGivenName.trim(), middleName.trim(), familyName.trim()]
               .filter(Boolean)
               .join(' ')
               .toUpperCase(),
-            nationality: nationality.trim(),
-            dateOfBirth,
-            issuingCountry: initialData?.passport?.issuingCountry || country,
-            expiryDate: passportExpiry || '2032-01-01',
+            nationality: nationality.trim() || initialData?.personal.nationality || 'Unspecified',
+            dateOfBirth: toIsoDateInput(dateOfBirth, initialData?.personal.dateOfBirth || '2000-01-01'),
+            issuingCountry: initialData?.passport?.issuingCountry || country.trim(),
+            expiryDate: toIsoDateInput(passportExpiry, initialData?.passport?.expiryDate || '2032-01-01'),
           }
-        : initialData?.passport,
-      education: degreeTitle.trim()
-        ? [
-            {
-              id: initialData?.education?.[0]?.id || '',
-              qualificationLevel: initialData?.education?.[0]?.qualificationLevel || "Bachelor's",
-              degreeTitle: degreeTitle.trim(),
-              major:
-                initialData?.education?.[0]?.major ||
-                (degreeTitle.toLowerCase().includes('computer') ? 'Computer Science' : 'General'),
-              institution: institution.trim() || 'University',
-              country,
-              gpa: gpa.trim() || undefined,
-              gradingScale: gradingScale.trim() || undefined,
-              status: 'Completed',
-            },
-            ...(initialData?.education?.slice(1) || []),
-          ]
-        : initialData?.education || [],
+        : undefined,
+      education:
+        degreeTitle.trim() || institution.trim() || gpa.trim()
+          ? [
+              {
+                ...(existingEdu0 || {}),
+                id: existingEdu0?.id || '',
+                qualificationLevel: existingEdu0?.qualificationLevel || "Bachelor's",
+                degreeTitle: degreeTitle.trim() || existingEdu0?.degreeTitle || 'Degree',
+                major:
+                  existingEdu0?.major ||
+                  (degreeTitle.toLowerCase().includes('computer') ? 'Computer Science' : 'General'),
+                institution: institution.trim() || existingEdu0?.institution || 'University',
+                country: existingEdu0?.country || country.trim(),
+                gpa: gpa.trim() || undefined,
+                gradingScale: gradingScale.trim() || undefined,
+                status: existingEdu0?.status || 'Completed',
+              },
+              ...(initialData?.education?.slice(1) || []),
+            ]
+          : initialData?.education || [],
       englishTests:
         englishTestType && englishOverall.trim()
           ? [
               {
-                id: initialData?.englishTests?.[0]?.id || '',
+                ...(existingEng0 || {}),
+                id: existingEng0?.id || '',
                 testType: englishTestType,
                 testDate:
-                  initialData?.englishTests?.[0]?.testDate ||
+                  existingEng0?.testDate ||
                   new Date().toISOString().slice(0, 10),
                 overallScore: englishOverall.trim(),
-                listening: initialData?.englishTests?.[0]?.listening,
-                reading: initialData?.englishTests?.[0]?.reading,
-                writing: initialData?.englishTests?.[0]?.writing,
-                speaking: initialData?.englishTests?.[0]?.speaking,
-                referenceNumber: initialData?.englishTests?.[0]?.referenceNumber,
               },
               ...(initialData?.englishTests?.slice(1) || []),
             ]
@@ -212,13 +262,24 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
         ...(initialData?.additional || {}),
         preferredCountries: targetCountries,
         preferredIntakes: preferredIntake ? [preferredIntake] : [],
+        financialSupport: financialSupport.trim() || undefined,
+        emergencyContacts: emergencyContacts.trim() || undefined,
+        notes: notes.trim() || undefined,
       },
       evidence: initialData?.evidence || {},
       conflicts: initialData?.conflicts || {},
     };
 
-    onSave(payload);
-    onClose();
+    setSaving(true);
+    try {
+      await onSave(payload);
+      onClose();
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to save candidate profile. Please try again.');
+      formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -237,7 +298,18 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[82vh] overflow-y-auto text-sm">
+        <form
+          ref={formRef}
+          noValidate
+          onSubmit={handleSubmit}
+          className="p-6 space-y-6 max-h-[82vh] overflow-y-auto text-sm"
+        >
+          {formError && (
+            <div className="px-4 py-3 rounded-xl bg-tone-negative/10 border border-tone-negative/30 flex items-center gap-2.5 text-xs text-tone-negative">
+              <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Section 1: Personal & Contact */}
           <div className="space-y-4">
             <h4 className="text-xs font-medium text-ink-muted border-b border-hairline pb-1.5">
@@ -597,12 +669,49 @@ export const CandidateFormModal: React.FC<CandidateModalProps> = ({
             </div>
           </div>
 
+          {/* Section 4: Advisory & Financial Notes */}
+          <div className="space-y-4">
+            <h4 className="text-xs font-medium text-ink-muted border-b border-hairline pb-1.5">
+              4. Advisory & financial notes
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-ink-secondary mb-1.5">Financial sponsorship</label>
+                <input
+                  value={financialSupport}
+                  onChange={(e) => setFinancialSupport(e.target.value)}
+                  placeholder="Self-funded / Parents / Scholarship"
+                  className="field-input"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-ink-secondary mb-1.5">Emergency contact</label>
+                <input
+                  value={emergencyContacts}
+                  onChange={(e) => setEmergencyContacts(e.target.value)}
+                  placeholder="Father: +92 300 0000000"
+                  className="field-input"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-ink-secondary mb-1.5">Consultant notes</label>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={2}
+                placeholder="Study gap details, preference notes, or special conditions"
+                className="field-input h-auto py-2"
+              />
+            </div>
+          </div>
+
           <div className="pt-4 border-t border-hairline flex justify-end gap-2.5">
-            <button type="button" onClick={onClose} className="btn-secondary">
+            <button type="button" disabled={saving} onClick={onClose} className="btn-secondary">
               Cancel
             </button>
-            <button type="submit" className="btn-primary">
-              Save candidate profile
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving ? 'Saving profile...' : 'Save candidate profile'}
             </button>
           </div>
         </form>

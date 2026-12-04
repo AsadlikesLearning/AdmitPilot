@@ -240,41 +240,44 @@ export const App: React.FC = () => {
   const handleSaveCandidate = async (
     candidateData: Partial<CandidateProfile> & { managedStudentEmailPassword?: string }
   ) => {
-    try {
-      if (candidateData.id && candidates.some((c) => c.id === candidateData.id)) {
-        const updated = await api.updateCandidate(candidateData.id, candidateData);
-        setCandidates((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-        if (selectedCandidate?.id === updated.id) {
-          setSelectedCandidate(updated);
-          await loadCandidateSubresources(updated.id);
-        }
-      } else {
-        const created = await api.createCandidate(candidateData);
-        setCandidates((prev) => [created, ...prev]);
-        setSelectedCandidate(created);
-        await loadCandidateSubresources(created.id);
+    if (candidateData.id && candidates.some((c) => c.id === candidateData.id)) {
+      const updated = await api.updateCandidate(candidateData.id, candidateData);
+      setCandidates((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      if (selectedCandidate?.id === updated.id) {
+        setSelectedCandidate(updated);
+        await loadCandidateSubresources(updated.id);
       }
-    } catch (err: any) {
-      alert('Error saving candidate: ' + err.message);
+    } else {
+      const created = await api.createCandidate(candidateData);
+      setCandidates((prev) => [created, ...prev]);
+      setSelectedCandidate(created);
+      setCandidateViewMode('detail');
+      await loadCandidateSubresources(created.id);
     }
   };
 
   const handleAssignCandidate = async (candidateId: string, updates: Partial<CandidateProfile>) => {
-    const updated = await api.updateCandidate(candidateId, updates);
-    setCandidates((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-    if (selectedCandidate?.id === updated.id) {
-      setSelectedCandidate(updated);
+    try {
+      const updated = await api.updateCandidate(candidateId, updates);
+      setCandidates((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      if (selectedCandidate?.id === updated.id) {
+        setSelectedCandidate(updated);
+      }
+    } catch (err: any) {
+      alert('Failed to update routing: ' + (err.message || 'Unknown error'));
     }
   };
 
   const handleDeleteCandidate = async (id: string) => {
     try {
       await api.deleteCandidate(id);
-      setCandidates((prev) => prev.filter((c) => c.id !== id));
+      const remaining = candidates.filter((c) => c.id !== id);
+      setCandidates(remaining);
       setApplications((prev) => prev.filter((a) => a.candidateId !== id));
       if (selectedCandidate?.id === id) {
-        const next = candidates.find((c) => c.id !== id) || null;
+        const next = remaining[0] || null;
         setSelectedCandidate(next);
+        setCandidateViewMode('list');
         if (next) loadCandidateSubresources(next.id);
         else {
           setCandidateDocs([]);
@@ -946,7 +949,10 @@ export const App: React.FC = () => {
         members={teamMembers}
         countryTeams={countryTeams}
         operatingCountries={organization?.operatingCountries}
-        onClose={() => setIsCandidateModalOpen(false)}
+        onClose={() => {
+          setIsCandidateModalOpen(false);
+          setEditingCandidate(null);
+        }}
         onSave={handleSaveCandidate}
       />
 

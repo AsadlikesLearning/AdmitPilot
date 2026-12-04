@@ -636,14 +636,50 @@ app.put('/api/candidates/:id', async (req, res) => {
     const id = req.params.id as string;
     const existing = await store.getCandidate(id);
     if (!existing) return res.status(404).json({ error: 'Candidate not found' });
+
+    const { managedStudentEmailPassword, ...bodyWithoutSecrets } = req.body || {};
     const updated = await store.saveCandidate({
       ...existing,
-      ...req.body,
+      ...bodyWithoutSecrets,
+      personal: bodyWithoutSecrets.personal
+        ? { ...existing.personal, ...bodyWithoutSecrets.personal }
+        : existing.personal,
+      contact: bodyWithoutSecrets.contact
+        ? { ...existing.contact, ...bodyWithoutSecrets.contact }
+        : existing.contact,
+      additional: bodyWithoutSecrets.additional
+        ? { ...(existing.additional || {}), ...bodyWithoutSecrets.additional }
+        : existing.additional,
       id: existing.id,
     });
+
+    // If consultant supplied/updated a dedicated student email password, save encrypted in credentials vault
+    const managedEmail = updated.contact?.managedStudentEmail?.trim();
+    if (managedEmail && typeof managedStudentEmailPassword === 'string' && managedStudentEmailPassword.trim()) {
+      const existingCreds = await store.listCredentials(updated.id);
+      const existingEmailCred = existingCreds.find(
+        (c) => c.portalType === 'dedicated_email' && c.loginEmail === managedEmail
+      );
+      await store.saveCredential({
+        ...(existingEmailCred || {}),
+        id: existingEmailCred?.id || `cred-${Date.now()}`,
+        candidateId: updated.id,
+        organizationId: updated.organizationId,
+        label: existingEmailCred?.label || 'Dedicated Student Application Email',
+        portalType: 'dedicated_email',
+        loginEmail: managedEmail,
+        password: managedStudentEmailPassword.trim(),
+        isPrimaryStudentEmail: true,
+        notes: existingEmailCred?.notes || 'Updated via candidate profile edit',
+        createdAt: existingEmailCred?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
     res.json(updated);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    console.error('PUT /api/candidates/:id failed:', err);
+    res.status(400).json({ error: err.message || 'Failed to update candidate' });
   }
 });
 
